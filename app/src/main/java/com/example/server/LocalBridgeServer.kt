@@ -144,6 +144,7 @@ class LocalBridgeServer(
     private val browserDrops = ConcurrentHashMap<String, BrowserDropSession>()
     private val dropVisitorIps = ConcurrentHashMap<String, MutableSet<String>>()
     private val dropSecureRandom = SecureRandom()
+    private val dropSecurity = BrowserDropSecurity()
     private val _activeBrowserDrop = MutableStateFlow<BrowserDropSession?>(null)
     val activeBrowserDrop: StateFlow<BrowserDropSession?> = _activeBrowserDrop.asStateFlow()
 
@@ -328,6 +329,7 @@ class LocalBridgeServer(
 
     fun setBrowserDropPinEnabled(enabled: Boolean) {
         val token = _activeBrowserDrop.value?.token ?: return
+        dropSecurity.revokeDrop(token)
         updateBrowserDropSession(token) { cur ->
             val pin = if (cur.pinCode.length == 4) cur.pinCode else generateDropPin()
             cur.copy(pinEnabled = enabled, pinCode = pin)
@@ -336,6 +338,7 @@ class LocalBridgeServer(
 
     fun regenerateBrowserDropPin() {
         val token = _activeBrowserDrop.value?.token ?: return
+        dropSecurity.revokeDrop(token)
         updateBrowserDropSession(token) { cur ->
             cur.copy(pinCode = generateDropPin())
         }
@@ -356,10 +359,13 @@ class LocalBridgeServer(
         updateBrowserDropSession(token) { cur -> cur.copy(uploadCount = cur.uploadCount + 1) }
     }
 
-    private fun isDropAuthorized(session: BrowserDropSession, headers: Map<String, String>, queryParams: Map<String, String>): Boolean {
+    private fun isDropAuthorized(
+        session: BrowserDropSession,
+        headers: Map<String, String>,
+        queryParams: Map<String, String>,
+        clientIp: String
+    ): Boolean {
         if (!session.pinEnabled || session.pinCode.isBlank()) return true
-        if (queryParams["pin"] == session.pinCode) return true
-        if (headers["x-drop-pin"] == session.pinCode) return true
         val cookieHeader = headers["cookie"].orEmpty()
         val expectedName = "zf_drop_${session.token}"
         cookieHeader.split(";").forEach { raw ->
@@ -367,20 +373,48 @@ class LocalBridgeServer(
             if (idx > 0) {
                 val k = raw.substring(0, idx).trim()
                 val v = raw.substring(idx + 1).trim()
-                if (k == expectedName && v == session.pinCode) return true
+                if (k == expectedName && dropSecurity.isValidUnlockToken(session.token, v)) return true
             }
         }
-        return false
+        val directPin = queryParams["pin"]?.takeIf { it.isNotBlank() }
+            ?: headers["x-drop-pin"]?.takeIf { it.isNotBlank() }
+            ?: return false
+        if (dropSecurity.retryAfterSeconds(session.token, clientIp) > 0L) return false
+        return if (dropSecurity.constantTimeEquals(directPin, session.pinCode)) {
+            dropSecurity.clearFailures(session.token, clientIp)
+            true
+        } else {
+            dropSecurity.recordFailure(session.token, clientIp)
+            false
+        }
+    }
+
+    private fun writeTooManyRequests(out: OutputStream, retryAfterSec: Long) {
+        val respBody = """{"ok":false,"error":"Too many attempts. Try again in ${retryAfterSec}s."}"""
+            .toByteArray(Charsets.UTF_8)
+        val head = buildString {
+            append("HTTP/1.1 429 Too Many Requests\r\n")
+            append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Retry-After: $retryAfterSec\r\n")
+            append("Content-Length: ${respBody.size}\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(head.toByteArray(Charsets.UTF_8))
+        out.write(respBody)
+        out.flush()
     }
 
     fun revokeBrowserDrop(token: String? = null) {
         if (token.isNullOrBlank()) {
             browserDrops.clear()
             dropVisitorIps.clear()
+            dropSecurity.clearAll()
             _activeBrowserDrop.value = null
         } else {
             browserDrops.remove(token)
             dropVisitorIps.remove(token)
+            dropSecurity.revokeDrop(token)
             if (_activeBrowserDrop.value?.token == token) {
                 _activeBrowserDrop.value = null
             }
@@ -684,7 +718,7 @@ class LocalBridgeServer(
                     when {
                         method == "GET" && dropParts.size == 1 -> {
                             recordDropVisitor(token, clientIp)
-                            val html = if (isDropAuthorized(session, headers, queryParams)) {
+                            val html = if (isDropAuthorized(session, headers, queryParams, clientIp)) {
                                 renderBrowserDropHtml(session)
                             } else {
                                 renderBrowserDropPinGateHtml(session)
@@ -694,6 +728,11 @@ class LocalBridgeServer(
                             continue
                         }
                         method == "POST" && dropParts.size == 2 && dropParts[1] == "unlock" -> {
+                            val retryAfter = dropSecurity.retryAfterSeconds(token, clientIp)
+                            if (session.pinEnabled && retryAfter > 0L) {
+                                writeTooManyRequests(output, retryAfter)
+                                break
+                            }
                             val bodyBytes = readExactBytes(input, contentLengthLong.coerceAtMost(4_096L).toInt())
                             val bodyText = bodyBytes.toString(Charsets.UTF_8)
                             val submittedPin = runCatching { JSONObject(bodyText).optString("pin") }
@@ -703,12 +742,14 @@ class LocalBridgeServer(
                                         ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
                                         .orEmpty()
                                 }.trim()
-                            if (!session.pinEnabled || submittedPin == session.pinCode) {
+                            if (!session.pinEnabled || dropSecurity.constantTimeEquals(submittedPin, session.pinCode)) {
+                                dropSecurity.clearFailures(token, clientIp)
+                                val cookieToken = dropSecurity.issueUnlockToken(token)
                                 val respBody = """{"ok":true}""".toByteArray(Charsets.UTF_8)
                                 val head = buildString {
                                     append("HTTP/1.1 200 OK\r\n")
                                     append("Content-Type: application/json; charset=utf-8\r\n")
-                                    append("Set-Cookie: zf_drop_${session.token}=${session.pinCode}; Path=/drop/${session.token}; HttpOnly; SameSite=Lax; Max-Age=43200\r\n")
+                                    append("Set-Cookie: zf_drop_${session.token}=$cookieToken; Path=/drop/${session.token}; HttpOnly; SameSite=Lax; Max-Age=43200\r\n")
                                     append("Content-Length: ${respBody.size}\r\n")
                                     append("Cache-Control: no-store\r\n")
                                     append("Connection: close\r\n\r\n")
@@ -717,12 +758,17 @@ class LocalBridgeServer(
                                 output.write(respBody)
                                 output.flush()
                             } else {
-                                writeJson(output, 403, """{"ok":false,"error":"Wrong PIN code"}""", keepAlive = false)
+                                val lockoutSec = dropSecurity.recordFailure(token, clientIp)
+                                if (lockoutSec > 0L) {
+                                    writeTooManyRequests(output, lockoutSec)
+                                } else {
+                                    writeJson(output, 403, """{"ok":false,"error":"Wrong PIN code"}""", keepAlive = false)
+                                }
                             }
                             break
                         }
                         method == "GET" && dropParts.size == 3 && dropParts[1] == "file" -> {
-                            if (!isDropAuthorized(session, headers, queryParams)) {
+                            if (!isDropAuthorized(session, headers, queryParams, clientIp)) {
                                 writeJson(output, 403, """{"error":"PIN required"}""", keepAlive = false)
                                 break
                             }
@@ -737,7 +783,7 @@ class LocalBridgeServer(
                             break
                         }
                         method == "GET" && dropParts.size == 2 && dropParts[1] == "zip" -> {
-                            if (!isDropAuthorized(session, headers, queryParams)) {
+                            if (!isDropAuthorized(session, headers, queryParams, clientIp)) {
                                 writeJson(output, 403, """{"error":"PIN required"}""", keepAlive = false)
                                 break
                             }
@@ -746,7 +792,7 @@ class LocalBridgeServer(
                             break
                         }
                         method == "POST" && dropParts.size == 2 && dropParts[1] == "upload" -> {
-                            if (!isDropAuthorized(session, headers, queryParams)) {
+                            if (!isDropAuthorized(session, headers, queryParams, clientIp)) {
                                 writeJson(output, 403, """{"error":"PIN required"}""", keepAlive = false)
                                 break
                             }

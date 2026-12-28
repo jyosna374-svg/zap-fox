@@ -30,12 +30,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.PersonAddAlt1
@@ -527,7 +527,7 @@ fun PcBridgeScreen(
                                         .testTag("pin_pc_shortcut_inline_button"),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    Icon(Icons.Rounded.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Pin Shortcut", fontWeight = FontWeight.SemiBold)
                                 }
@@ -729,7 +729,7 @@ fun PcBridgeScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AddToHomeScreen,
+                                imageVector = Icons.AutoMirrored.Rounded.AddToHomeScreen,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )

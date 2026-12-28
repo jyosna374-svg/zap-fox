@@ -41,7 +41,7 @@ class ZapFoxWidgetProvider : AppWidgetProvider() {
             val statusLabel = when {
                 pcActive && ftpActive -> "PC + FTP Live"
                 pcActive -> "PC Bridge Live"
-                ftpActive -> "FTP Live • ${ftp?.port ?: 2121}"
+                ftpActive -> "FTP Live • ${ftp.port}"
                 bridge?.isRunning == true -> "Receiver Ready"
                 else -> context.getString(R.string.widget_status_ready)
             }

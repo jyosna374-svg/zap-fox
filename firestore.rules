@@ -2,10 +2,63 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ===============================================================
+    // Assumed Data Model (matches firebase-blueprint.json)
+    // ===============================================================
+    //
+    // Collection: cloud_drops/{dropKey}
+    // Document ID: 6-digit numeric string (^[0-9]{6}$)
+    // Fields (19 required, 1 optional):
+    //   - senderUid: string (required, 1..128, immutable) - Firebase Auth UID of sender
+    //   - senderName: string (required, 1..64, immutable) - Friendly device name
+    //   - fileName: string (required, 1..255, immutable) - Original or ZIP filename
+    //   - mimeType: string (required, 1..128, immutable) - MIME type of payload
+    //   - totalBytes: int (required, 1..36700160, <= totalChunks * 524288, immutable)
+    //   - totalChunks: int (required, 1..120, immutable) - Number of encrypted chunks
+    //   - status: string (required, enum: UPLOADING | READY | CLAIMED | CANCELLED)
+    //   - cryptoSaltBase64: string (required, 22..24, ^[A-Za-z0-9+/]{22}(==)?$, immutable) - 16-byte PBKDF2 salt
+    //   - passphraseLocked: bool (required, immutable)
+    //   - bundledZip: bool (required, immutable)
+    //   - partyMode: bool (required, immutable) - Up to 10 unique claims; 10th transitions to CLAIMED
+    //   - dataSaverApplied: bool (required, immutable)
+    //   - privacyScrubbed: bool (required, immutable)
+    //   - itemCount: int (required, 1..200, immutable)
+    //   - savedBytes: int (required, 0..200000000, immutable)
+    //   - claimCount: int (required, 0..10) - Starts at 0; incremented by +1 with atomic claim doc
+    //   - claimedByUid: string (optional, 1..128) - Absent on create; UID of latest claimer
+    //   - expiresAtMillis: int (required, immutable; create: (now, now + 10m + 60s skew])
+    //   - createdAt: timestamp (required, immutable; create: == request.time)
+    //   - updatedAt: timestamp (required; create/update: == request.time)
+    //
+    // Subcollection: cloud_drops/{dropKey}/chunks/{chunkId}
+    // Document ID: chunk_<index> (^chunk_[0-9]{1,3}$, exact match with chunkIndex on create)
+    // Fields (7 required, immutable while matching parent.createdAt):
+    //   - senderUid: string (required, 1..128) - Must match authenticated sender and parent
+    //   - dropCreatedAt: timestamp (required) - Must match parent.createdAt (prevents key-reuse bleed)
+    //   - chunkIndex: int (required, 0..119, and < parent.totalChunks on create)
+    //   - ivBase64: string (required, ^[A-Za-z0-9+/]{16}$) - 12-byte GCM IV
+    //   - ciphertextBase64: string (required, 1..750000, bounded vs plainLength)
+    //   - plainLength: int (required, 1..524288, and <= parent.totalBytes on create)
+    //   - createdAt: timestamp (required; create/overwrite-stale: == request.time)
+    //
+    // Subcollection: cloud_drops/{dropKey}/claims/{claimerUid}
+    // Document ID: Firebase Auth UID of the claiming recipient
+    // Fields (4 required, immutable while matching parent.createdAt):
+    //   - claimerUid: string (required, 1..128) - Must equal claimerUid doc ID and request.auth.uid
+    //   - senderUid: string (required, 1..128) - Parent drop's senderUid (for orphaned cleanup)
+    //   - dropCreatedAt: timestamp (required) - Must match parent.createdAt (prevents key-reuse bleed)
+    //   - claimedAt: timestamp (required; create/overwrite-stale: == request.time)
+    //
+    // ===============================================================
+
     // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
 
     function isSignedIn() {
       return request.auth != null;
@@ -19,23 +72,108 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function dropPath(dropKey) {
+      return /databases/$(database)/documents/cloud_drops/$(dropKey);
+    }
+
+    function claimPath(dropKey, claimerUid) {
+      return /databases/$(database)/documents/cloud_drops/$(dropKey)/claims/$(claimerUid);
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128;
+    }
+
     function isValidDropKey(dropKey) {
-      return dropKey is string && dropKey.size() == 6 && dropKey.matches('^[0-9]{6}$');
+      return dropKey is string &&
+             dropKey.size() == 6 &&
+             dropKey.matches('^[0-9]{6}$');
     }
 
     function isValidChunkId(chunkId) {
-      return chunkId is string && chunkId.size() <= 16 && chunkId.matches('^chunk_[0-9]{1,4}$');
+      return chunkId is string &&
+             chunkId.size() >= 7 &&
+             chunkId.size() <= 9 &&
+             chunkId.matches('^chunk_[0-9]{1,3}$');
     }
 
+    function isUnexpired(data) {
+      return data.get('expiresAtMillis', 0) is int &&
+             data.get('expiresAtMillis', 0) > request.time.toMillis();
+    }
+
+    function matchesDropInstance(subDoc, parent) {
+      return parent.get('createdAt', null) is timestamp &&
+             subDoc.get('dropCreatedAt', null) is timestamp &&
+             subDoc.get('dropCreatedAt', null) == parent.get('createdAt', null);
+    }
+
+    function claimMatchesParent(claimData, parent) {
+      return claimData.get('senderUid', '') == parent.get('senderUid', '') &&
+             matchesDropInstance(claimData, parent);
+    }
+
+    function hasActiveClaimForDrop(dropKey, claimerUid, parent) {
+      return exists(claimPath(dropKey, claimerUid)) &&
+             claimMatchesParent(get(claimPath(dropKey, claimerUid)).data, parent);
+    }
+
+    function canClaimSlot(dropKey, claimerUid, parent) {
+      return !exists(claimPath(dropKey, claimerUid)) ||
+             !claimMatchesParent(get(claimPath(dropKey, claimerUid)).data, parent);
+    }
+
+    function cloudDropRequiredFields() {
+      return [
+        'senderUid', 'senderName', 'fileName', 'mimeType',
+        'totalBytes', 'totalChunks', 'status', 'cryptoSaltBase64',
+        'passphraseLocked', 'bundledZip', 'partyMode', 'dataSaverApplied',
+        'privacyScrubbed', 'itemCount', 'savedBytes', 'claimCount',
+        'expiresAtMillis', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function cloudDropAllowedFields() {
+      return [
+        'senderUid', 'senderName', 'fileName', 'mimeType',
+        'totalBytes', 'totalChunks', 'status', 'cryptoSaltBase64',
+        'passphraseLocked', 'bundledZip', 'partyMode', 'dataSaverApplied',
+        'privacyScrubbed', 'itemCount', 'savedBytes', 'claimCount',
+        'claimedByUid', 'expiresAtMillis', 'createdAt', 'updatedAt'
+      ];
+    }
+
+    function cloudChunkRequiredFields() {
+      return [
+        'senderUid', 'dropCreatedAt', 'chunkIndex', 'ivBase64',
+        'ciphertextBase64', 'plainLength', 'createdAt'
+      ];
+    }
+
+    function cloudClaimRequiredFields() {
+      return ['claimerUid', 'senderUid', 'dropCreatedAt', 'claimedAt'];
+    }
+
+    // ===============================================================
+    // Domain Validators (used in both create and update)
+    // ===============================================================
+
     function isValidCloudDrop(data) {
-      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+      return data.keys().hasAll(cloudDropRequiredFields()) &&
+             data.keys().hasOnly(cloudDropAllowedFields()) &&
+             isValidUid(data.senderUid) &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64 &&
              data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
              data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 128 &&
              data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 36700160 &&
              data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 120 &&
+             data.totalChunks <= data.totalBytes &&
+             data.totalBytes <= data.totalChunks * 524288 &&
              data.status is string && data.status in ['UPLOADING', 'READY', 'CLAIMED', 'CANCELLED'] &&
-             data.cryptoSaltBase64 is string && data.cryptoSaltBase64.size() >= 16 && data.cryptoSaltBase64.size() <= 64 &&
+             data.cryptoSaltBase64 is string &&
+             data.cryptoSaltBase64.size() >= 22 &&
+             data.cryptoSaltBase64.size() <= 24 &&
+             data.cryptoSaltBase64.matches('^[A-Za-z0-9+/]{22}(==)?$') &&
              data.passphraseLocked is bool &&
              data.bundledZip is bool &&
              data.partyMode is bool &&
@@ -43,107 +181,309 @@ service cloud.firestore {
              data.privacyScrubbed is bool &&
              data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 200 &&
              data.savedBytes is int && data.savedBytes >= 0 && data.savedBytes <= 200000000 &&
-             data.claimCount is int && data.claimCount >= 0 && data.claimCount <= 20 &&
-             (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() >= 1 && data.claimedByUid.size() <= 128)) &&
+             data.claimCount is int && data.claimCount >= 0 && data.claimCount <= 10 &&
+             (!('claimedByUid' in data) || isValidUid(data.claimedByUid)) &&
              data.expiresAtMillis is int && data.expiresAtMillis > 0 &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp;
     }
 
     function isValidCloudChunk(data) {
-      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+      return data.keys().hasAll(cloudChunkRequiredFields()) &&
+             data.keys().hasOnly(cloudChunkRequiredFields()) &&
+             isValidUid(data.senderUid) &&
+             data.dropCreatedAt is timestamp &&
              data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 120 &&
-             data.ivBase64 is string && data.ivBase64.size() >= 12 && data.ivBase64.size() <= 48 &&
+             data.ivBase64 is string &&
+             data.ivBase64.size() == 16 &&
+             data.ivBase64.matches('^[A-Za-z0-9+/]{16}$') &&
+             // Intentionally skip regex on ciphertextBase64 (up to 750 KB); size ratio is bounded in isChunkCreatableByCaller
              data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 1 && data.ciphertextBase64.size() <= 750000 &&
              data.plainLength is int && data.plainLength >= 1 && data.plainLength <= 524288 &&
              data.createdAt is timestamp;
     }
 
+    function isValidCloudDropClaim(data) {
+      return data.keys().hasAll(cloudClaimRequiredFields()) &&
+             data.keys().hasOnly(cloudClaimRequiredFields()) &&
+             isValidUid(data.claimerUid) &&
+             isValidUid(data.senderUid) &&
+             data.dropCreatedAt is timestamp &&
+             data.claimedAt is timestamp;
+    }
+
+    // ===============================================================
+    // Parent-Gated Subcollection Helpers (never call get() before exists())
+    // ===============================================================
+
+    function isChunkReadableByCaller(dropKey, parent) {
+      return resource.data.get('senderUid', '') == parent.get('senderUid', '') &&
+             matchesDropInstance(resource.data, parent) &&
+             (
+               parent.get('senderUid', '') == request.auth.uid ||
+               (
+                 isUnexpired(parent) &&
+                 parent.get('status', '') in ['READY', 'CLAIMED'] &&
+                 hasActiveClaimForDrop(dropKey, request.auth.uid, parent)
+               )
+             );
+    }
+
+    function canReadChunk(dropKey) {
+      return resource != null &&
+             (
+               (
+                 exists(dropPath(dropKey)) &&
+                 isChunkReadableByCaller(dropKey, get(dropPath(dropKey)).data)
+               ) ||
+               (
+                 !exists(dropPath(dropKey)) &&
+                 existing().get('senderUid', '') == request.auth.uid
+               )
+             );
+    }
+
+    function isChunkCreatableByCaller(parent, chunkId) {
+      return parent.get('senderUid', '') == request.auth.uid &&
+             parent.get('status', '') == 'UPLOADING' &&
+             isUnexpired(parent) &&
+             parent.get('createdAt', null) is timestamp &&
+             parent.get('totalChunks', 0) is int &&
+             parent.get('totalBytes', 0) is int &&
+             incoming().dropCreatedAt == parent.get('createdAt', null) &&
+             incoming().chunkIndex < parent.get('totalChunks', 0) &&
+             incoming().plainLength <= parent.get('totalBytes', 0) &&
+             // Integer-safe base64 bounds for plaintext + 16-byte GCM tag (avoids float division)
+             incoming().ciphertextBase64.size() * 3 >= (incoming().plainLength + 16) * 4 - 4 &&
+             incoming().ciphertextBase64.size() * 3 <= (incoming().plainLength + 18) * 4 + 24 &&
+             chunkId == 'chunk_' + string(incoming().chunkIndex);
+    }
+
+    function canCreateChunk(dropKey, chunkId) {
+      return exists(dropPath(dropKey)) &&
+             isChunkCreatableByCaller(get(dropPath(dropKey)).data, chunkId);
+    }
+
+    function isStaleChunkOverwritable(dropKey, chunkId) {
+      return exists(dropPath(dropKey)) &&
+             !matchesDropInstance(existing(), get(dropPath(dropKey)).data) &&
+             isChunkCreatableByCaller(get(dropPath(dropKey)).data, chunkId);
+    }
+
+    function isClaimCreatableByCaller(dropKey, parent, claimerUid) {
+      return parent.get('status', '') == 'READY' &&
+             isUnexpired(parent) &&
+             parent.get('createdAt', null) is timestamp &&
+             parent.get('senderUid', '') != request.auth.uid &&
+             parent.get('claimCount', 10) is int &&
+             parent.get('claimCount', 10) < 10 &&
+             (parent.get('partyMode', false) == true || parent.get('claimCount', 10) == 0) &&
+             incoming().senderUid == parent.get('senderUid', '') &&
+             incoming().dropCreatedAt == parent.get('createdAt', null) &&
+             existsAfter(dropPath(dropKey)) &&
+             getAfter(dropPath(dropKey)).data.get('claimedByUid', '') == claimerUid &&
+             getAfter(dropPath(dropKey)).data.get('claimCount', -1) == parent.get('claimCount', 10) + 1;
+    }
+
+    function canCreateClaim(dropKey, claimerUid) {
+      return exists(dropPath(dropKey)) &&
+             isClaimCreatableByCaller(dropKey, get(dropPath(dropKey)).data, claimerUid);
+    }
+
+    function isStaleClaimOverwritable(dropKey, claimerUid) {
+      return exists(dropPath(dropKey)) &&
+             !matchesDropInstance(existing(), get(dropPath(dropKey)).data) &&
+             isClaimCreatableByCaller(dropKey, get(dropPath(dropKey)).data, claimerUid);
+    }
+
+    // ===============================================================
+    // Rules: cloud_drops/{dropKey}
+    // ===============================================================
+
     match /cloud_drops/{dropKey} {
-      // Exact 6-digit key lookup by authenticated user; listing strictly isolated to sender's own drops
-      allow get: if isSignedIn() && isValidDropKey(dropKey);
+      // Exact 6-digit key lookup by authenticated user:
+      // - Sender may inspect their own drop in any state (including expired/cancelled for cleanup).
+      // - Non-senders may only read unexpired READY drops, or unexpired CLAIMED drops they have claimed
+      //   for this exact drop instance (dropCreatedAt == createdAt).
+      // PRODUCTION REQUIREMENT: Before enabling Firebase in app/build.gradle.kts, the 6-digit keyspace
+      // MUST be moved behind a rate-limited Cloud Function + App Check resolving to high-entropy opaque
+      // dropIds, and senderUid/claimedByUid should be omitted from non-sender responses.
+      allow get: if isSignedIn() &&
+                    isValidDropKey(dropKey) &&
+                    resource != null &&
+                    (
+                      existing().get('senderUid', '') == request.auth.uid ||
+                      (existing().get('status', '') == 'READY' && isUnexpired(existing())) ||
+                      (
+                        isUnexpired(existing()) &&
+                        existing().get('status', '') == 'CLAIMED' &&
+                        hasActiveClaimForDrop(dropKey, request.auth.uid, existing())
+                      )
+                    );
+
+      // Listing strictly isolated to sender's own drops; isValidDropKey(dropKey) is intentionally omitted
+      // here so Firestore's query planner can prove where("senderUid", "==", request.auth.uid).
       allow list: if isSignedIn() && existing().senderUid == request.auth.uid;
 
       allow create: if isSignedIn() &&
                        isValidDropKey(dropKey) &&
+                       isValidCloudDrop(incoming()) &&
                        incoming().senderUid == request.auth.uid &&
                        incoming().status == 'UPLOADING' &&
                        incoming().claimCount == 0 &&
                        !('claimedByUid' in incoming()) &&
-                       incoming().keys().hasAll([
-                         'senderUid', 'senderName', 'fileName', 'mimeType',
-                         'totalBytes', 'totalChunks', 'status', 'cryptoSaltBase64',
-                         'passphraseLocked', 'bundledZip', 'partyMode', 'dataSaverApplied',
-                         'privacyScrubbed', 'itemCount', 'savedBytes', 'claimCount',
-                         'expiresAtMillis', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'senderUid', 'senderName', 'fileName', 'mimeType',
-                         'totalBytes', 'totalChunks', 'status', 'cryptoSaltBase64',
-                         'passphraseLocked', 'bundledZip', 'partyMode', 'dataSaverApplied',
-                         'privacyScrubbed', 'itemCount', 'savedBytes', 'claimCount',
-                         'expiresAtMillis', 'createdAt', 'updatedAt'
-                       ]) &&
-                       isValidCloudDrop(incoming()) &&
-                       incoming().createdAt <= request.time &&
-                       incoming().updatedAt <= request.time;
+                       // Match 10-minute blueprint TTL with 60s clock-skew buffer
+                       incoming().expiresAtMillis > request.time.toMillis() &&
+                       incoming().expiresAtMillis <= request.time.toMillis() + 660000 &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
 
       allow update: if isSignedIn() &&
                        isValidDropKey(dropKey) &&
                        isValidCloudDrop(incoming()) &&
                        incoming().senderUid == existing().senderUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt <= request.time &&
+                       incoming().updatedAt == request.time &&
                        existing().status != 'CANCELLED' &&
                        (
-                         // Action 1 (Sender): Mark READY after upload or CANCELLED
+                         // Action 1 (Sender): Transition unexpired UPLOADING -> READY, or cancel from UPLOADING/READY/CLAIMED
                          (
-                           existing().senderUid == request.auth.uid &&
+                           existing().get('senderUid', '') == request.auth.uid &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                           incoming().status in ['READY', 'CANCELLED']
+                           (
+                             (existing().status == 'UPLOADING' && incoming().status == 'READY' && isUnexpired(existing())) ||
+                             (existing().status in ['UPLOADING', 'READY', 'CLAIMED'] && incoming().status == 'CANCELLED')
+                           )
                          ) ||
-                         // Action 2 (Recipient): Claim a READY drop (single-use -> CLAIMED, or Party Mode up to 10 claims)
+                         // Action 2 (Recipient): Atomic claim of an unexpired READY drop with /claims/{uid} bound to this drop instance
                          (
+                           existing().get('senderUid', '') != request.auth.uid &&
                            existing().status == 'READY' &&
+                           isUnexpired(existing()) &&
+                           canClaimSlot(dropKey, request.auth.uid, existing()) &&
+                           existsAfter(claimPath(dropKey, request.auth.uid)) &&
+                           getAfter(claimPath(dropKey, request.auth.uid)).data.get('dropCreatedAt', null) == existing().createdAt &&
+                           getAfter(claimPath(dropKey, request.auth.uid)).data.get('senderUid', '') == existing().senderUid &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimCount', 'updatedAt']) &&
-                           incoming().claimedByUid == request.auth.uid &&
+                           incoming().get('claimedByUid', '') == request.auth.uid &&
                            incoming().claimCount == existing().claimCount + 1 &&
                            (
-                             (existing().partyMode == false && incoming().status == 'CLAIMED') ||
-                             (existing().partyMode == true && incoming().claimCount <= 10 && incoming().status == 'READY')
+                             (
+                               existing().partyMode == false &&
+                               existing().claimCount == 0 &&
+                               incoming().status == 'CLAIMED'
+                             ) ||
+                             (
+                               existing().partyMode == true &&
+                               existing().claimCount < 10 &&
+                               incoming().claimCount <= 10 &&
+                               existing().get('claimedByUid', '') != request.auth.uid &&
+                               (
+                                 (incoming().claimCount < 10 && incoming().status == 'READY') ||
+                                 (incoming().claimCount == 10 && incoming().status == 'CLAIMED')
+                               )
+                             )
                            )
                          )
                        );
 
       allow delete: if isSignedIn() &&
                        isValidDropKey(dropKey) &&
-                       existing().senderUid == request.auth.uid;
+                       resource != null &&
+                       existing().get('senderUid', '') == request.auth.uid;
+
+      // =============================================================
+      // Subcollection: cloud_drops/{dropKey}/chunks/{chunkId}
+      // =============================================================
 
       match /chunks/{chunkId} {
-        allow get: if isSignedIn() && isValidDropKey(dropKey) && isValidChunkId(chunkId);
+        allow get: if isSignedIn() &&
+                      isValidDropKey(dropKey) &&
+                      isValidChunkId(chunkId) &&
+                      canReadChunk(dropKey);
+
         allow list: if false;
 
         allow create: if isSignedIn() &&
                          isValidDropKey(dropKey) &&
                          isValidChunkId(chunkId) &&
-                         incoming().senderUid == request.auth.uid &&
-                         incoming().keys().hasAll([
-                           'senderUid', 'chunkIndex', 'ivBase64', 'ciphertextBase64', 'plainLength', 'createdAt'
-                         ]) &&
-                         incoming().keys().hasOnly([
-                           'senderUid', 'chunkIndex', 'ivBase64', 'ciphertextBase64', 'plainLength', 'createdAt'
-                         ]) &&
                          isValidCloudChunk(incoming()) &&
-                         incoming().createdAt <= request.time &&
-                         exists(/databases/$(database)/documents/cloud_drops/$(dropKey)) &&
-                         get(/databases/$(database)/documents/cloud_drops/$(dropKey)).data.senderUid == request.auth.uid;
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().createdAt == request.time &&
+                         canCreateChunk(dropKey, chunkId);
 
-        allow update: if false;
+        // Allow overwriting ONLY stale chunk docs left behind by a deleted prior drop instance
+        allow update: if isSignedIn() &&
+                         isValidDropKey(dropKey) &&
+                         isValidChunkId(chunkId) &&
+                         isValidCloudChunk(incoming()) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().createdAt == request.time &&
+                         isStaleChunkOverwritable(dropKey, chunkId);
 
+        // Allow sender to clean up their own chunks even if the parent drop was already deleted
         allow delete: if isSignedIn() &&
                          isValidDropKey(dropKey) &&
                          isValidChunkId(chunkId) &&
-                         existing().senderUid == request.auth.uid;
+                         resource != null &&
+                         existing().get('senderUid', '') == request.auth.uid;
+      }
+
+      // =============================================================
+      // Subcollection: cloud_drops/{dropKey}/claims/{claimerUid}
+      // =============================================================
+
+      match /claims/{claimerUid} {
+        allow get: if isSignedIn() &&
+                      isValidDropKey(dropKey) &&
+                      isValidUid(claimerUid) &&
+                      (
+                        claimerUid == request.auth.uid ||
+                        (
+                          resource != null &&
+                          (
+                            (
+                              exists(dropPath(dropKey)) &&
+                              get(dropPath(dropKey)).data.get('senderUid', '') == request.auth.uid &&
+                              existing().get('senderUid', '') == request.auth.uid &&
+                              matchesDropInstance(existing(), get(dropPath(dropKey)).data)
+                            ) ||
+                            (
+                              !exists(dropPath(dropKey)) &&
+                              existing().get('senderUid', '') == request.auth.uid
+                            )
+                          )
+                        )
+                      );
+
+        // Allow sender to list their own claims (including orphans) via where("senderUid", "==", uid)
+        allow list: if isSignedIn() &&
+                       isValidDropKey(dropKey) &&
+                       existing().senderUid == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidDropKey(dropKey) &&
+                         claimerUid == request.auth.uid &&
+                         isValidCloudDropClaim(incoming()) &&
+                         incoming().claimerUid == request.auth.uid &&
+                         incoming().claimedAt == request.time &&
+                         canCreateClaim(dropKey, claimerUid);
+
+        // Allow overwriting ONLY stale claim docs left behind by a deleted prior drop instance
+        allow update: if isSignedIn() &&
+                         isValidDropKey(dropKey) &&
+                         claimerUid == request.auth.uid &&
+                         isValidCloudDropClaim(incoming()) &&
+                         incoming().claimerUid == request.auth.uid &&
+                         incoming().claimedAt == request.time &&
+                         isStaleClaimOverwritable(dropKey, claimerUid);
+
+        // Sender-scoped delete matching chunks so orphaned claims remain deletable after parent deletion
+        allow delete: if isSignedIn() &&
+                         isValidDropKey(dropKey) &&
+                         isValidUid(claimerUid) &&
+                         resource != null &&
+                         existing().get('senderUid', '') == request.auth.uid;
       }
     }
   }

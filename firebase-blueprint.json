@@ -120,13 +120,18 @@
           "type": "string",
           "description": "Authenticated Firebase UID of the sender."
         },
+        "dropCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Parent drop createdAt timestamp binding this chunk to a specific drop instance."
+        },
         "chunkIndex": {
           "type": "integer",
           "description": "Zero-based slice index."
         },
         "ivBase64": {
           "type": "string",
-          "description": "Base64-encoded 12-byte GCM initialization vector."
+          "description": "Base64-encoded 12-byte GCM initialization vector (16 characters)."
         },
         "ciphertextBase64": {
           "type": "string",
@@ -144,11 +149,43 @@
       },
       "required": [
         "senderUid",
+        "dropCreatedAt",
         "chunkIndex",
         "ivBase64",
         "ciphertextBase64",
         "plainLength",
         "createdAt"
+      ]
+    },
+    "CloudDropClaim": {
+      "title": "CloudDropClaim",
+      "description": "Atomic per-recipient claim record preventing duplicate claims and gating encrypted chunk reads.",
+      "type": "object",
+      "properties": {
+        "claimerUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the recipient claiming the drop (matches document ID)."
+        },
+        "senderUid": {
+          "type": "string",
+          "description": "Parent drop senderUid allowing orphaned claim cleanup after parent deletion."
+        },
+        "dropCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Parent drop createdAt timestamp binding this claim to a specific drop instance."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "claimerUid",
+        "senderUid",
+        "dropCreatedAt",
+        "claimedAt"
       ]
     }
   },
@@ -164,6 +201,12 @@
         "$ref": "#/entities/CloudDropChunk"
       },
       "description": "Encrypted parallel transfer slices for a 6-digit cloud drop."
+    },
+    "/cloud_drops/{dropKey}/claims/{claimerUid}": {
+      "schema": {
+        "$ref": "#/entities/CloudDropClaim"
+      },
+      "description": "Atomic claim records enforcing unique claimers (up to 10 in Party Mode) and claim-before-read chunk access."
     }
   }
 }

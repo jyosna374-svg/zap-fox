@@ -1,0 +1,137 @@
+<resources>
+    <string name="app_name">ZapFox</string>
+    <string name="tagline_open_source">Fast • Private • Zero-Login Local Wi-Fi &amp; FTP</string>
+
+    <!-- Navigation -->
+    <string name="nav_launchpad">Home</string>
+    <string name="nav_ftp">FTP</string>
+    <string name="nav_transfers">History</string>
+    <string name="nav_bridge">PC Bridge</string>
+    <string name="nav_clipboard">Clipboard</string>
+
+    <!-- Home & Cross-Wi-Fi Send/Receive Screen -->
+    <string name="launchpad_title">ZapFox</string>
+    <string name="launchpad_scanning">Scanning Wi-Fi LAN &amp; Wi-Fi Direct…</string>
+    <string name="launchpad_idle">Ready to zap over Wi-Fi, Hotspot &amp; FTP</string>
+    <string name="mode_send">Send</string>
+    <string name="mode_receive">Receive</string>
+    <string name="action_send_files">Any Files</string>
+    <string name="action_send_media">Photos &amp; Videos</string>
+    <string name="action_scan_now">Scan</string>
+    <string name="action_stop_scan">Stop</string>
+    <string name="action_invite_friend">Invite Friend</string>
+    <string name="invite_friend_title">Share ZapFox Offline</string>
+    <string name="invite_friend_subtitle">Install ZapFox on a friend\'s phone with zero internet — send the APK directly or open your local Wi-Fi link.</string>
+    <string name="p2p_offer_title">Incoming Transfer Request</string>
+    <string name="action_accept">Accept</string>
+    <string name="action_decline">Decline</string>
+    <string name="radar_empty_title">No nearby phones found yet</string>
+    <string name="radar_empty_subtitle">Ensure phones share Wi-Fi or tap Receive → Offline Hotspot QR to connect without a router.</string>
+    <string name="label_wifi_lan">Wi-Fi LAN</string>
+    <string name="label_wifi_direct">Wi-Fi Direct</string>
+    <string name="label_bluetooth">Bluetooth</string>
+    <string name="label_web_companion">PC Browser</string>
+
+    <!-- Transfers / History Screen -->
+    <string name="transfers_title">Transfer History</string>
+    <string name="filter_all">All</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_interrupted">Interrupted</string>
+    <string name="filter_completed">Completed</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_open_file">Open</string>
+    <string name="action_clear_completed">Clear Done</string>
+    <string name="transfers_empty_title">No transfer history yet</string>
+    <string name="transfers_empty_subtitle">Send or receive files from Home to see live progress and your full transfer archive here.</string>
+
+    <!-- PC Bridge Screen -->
+    <string name="bridge_title">PC Bridge</string>
+    <string name="bridge_status_running">PC Bridge Live on Wi-Fi</string>
+    <string name="bridge_status_stopped">PC Bridge Offline</string>
+    <string name="bridge_start">Start PC Bridge</string>
+    <string name="bridge_stop">Stop PC Bridge</string>
+    <string name="bridge_share_for_pc">Share for PC</string>
+    <string name="bridge_refresh_link">Refresh Link</string>
+    <string name="bridge_disconnect_lock">Disconnect PC</string>
+    <string name="bridge_pin_label">Session PIN</string>
+    <string name="bridge_regenerate_pin">Rotate PIN</string>
+    <string name="bridge_copy_url">Copy Link</string>
+    <string name="bridge_api_spec">Open LAN API</string>
+
+    <!-- FTP Screen -->
+    <string name="ftp_title">FTP Server &amp; Client</string>
+
+    <!-- Clipboard Screen -->
+    <string name="clipboard_title">Clipboard Sync</string>
+    <string name="clipboard_push_now">Push Phone Clipboard</string>
+    <string name="clipboard_sync_image">Sync Image / Screenshot</string>
+    <string name="clipboard_auto_sync">Auto-Sync Text &amp; Images</string>
+    <string name="clipboard_search_hint">Search synced clips…</string>
+    <string name="clipboard_empty_title">Clipboard history is empty</string>
+    <string name="clipboard_empty_subtitle">Copy text or screenshots on your phone or PC while PC Bridge is running to sync instantly both ways.</string>
+    <string name="clipboard_origin_phone">Phone</string>
+    <string name="clipboard_origin_pc">PC</string>
+
+    <!-- Settings & Permissions -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_device_name">Device Name</string>
+    <string name="settings_server_port">Local Server Port</string>
+    <string name="settings_theme">Appearance</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Aurora</string>
+    <string name="theme_dark">Midnight</string>
+    <string name="cd_open_drawer">Open navigation sidebar</string>
+    <string name="cd_settings">Open settings</string>
+    <string name="cd_bridge_banner">ZapFox wireless phone-to-PC data bridge illustration</string>
+    <string name="fgs_channel_name">ZapFox Local Transfers</string>
+    <string name="fgs_channel_desc">Keeps offline Wi-Fi file transfers, Mobile Receiver, and PC Bridge active reliably.</string>
+
+    <!-- High-Speed Gigabit & Clipboard Validity Settings -->
+    <string name="settings_chunk_size">Streaming Chunk Size</string>
+    <string name="settings_parallel_streams">Gigabit Turbo Lanes</string>
+    <string name="settings_clipboard_validity">Clipboard Auto-Expiry</string>
+
+    <!-- Android Shortcuts & Direct Share -->
+    <string name="shortcut_quick_send_short">Quick Zap</string>
+    <string name="shortcut_quick_send_long">Quick Zap Files to Phone or PC</string>
+    <string name="shortcut_pc_bridge_short">PC Bridge</string>
+    <string name="shortcut_pc_bridge_long">Open ZapFox PC Bridge</string>
+    <string name="home_shortcuts_title">Home Screen Shortcuts</string>
+    <string name="home_shortcuts_subtitle">Pin 1-tap icons to your phone home screen for instant file sharing or PC Bridge access.</string>
+    <string name="pin_quick_send_label">Pin Quick Zap</string>
+    <string name="pin_pc_bridge_label">Pin PC Bridge</string>
+
+    <!-- QR Scanner & Router-Less Offline Hotspot -->
+    <string name="cd_scan_qr">Scan QR code to connect</string>
+    <string name="cd_close_qr_scanner">Close QR scanner</string>
+    <string name="cd_toggle_flashlight">Toggle camera flashlight</string>
+    <string name="cd_qr_code">QR code for %1$s</string>
+    <string name="qr_scanner_title">Scan ZapFox QR</string>
+    <string name="qr_my_code_title">My ZapFox QR</string>
+    <string name="qr_scanner_hint">Point at a friend\'s ZapFox QR, Hotspot QR, or FTP Server QR</string>
+    <string name="qr_tab_scan">Scan QR</string>
+    <string name="qr_tab_my_qr">My QR</string>
+    <string name="qr_camera_permission_title">Camera Access Needed</string>
+    <string name="qr_camera_permission_desc">Allow camera access to scan another ZapFox phone\'s QR code and connect instantly offline.</string>
+    <string name="qr_camera_permission_action">Grant Camera Access</string>
+    <string name="action_scan_friend_qr">Scan Friend\'s QR</string>
+    <string name="action_start_offline_hotspot">Offline Hotspot QR</string>
+    <string name="action_stop_offline_hotspot">Stop Hotspot</string>
+
+    <!-- Quick Settings Tiles -->
+    <string name="qs_tile_ftp_label">ZapFox FTP</string>
+    <string name="qs_tile_bridge_label">ZapFox PC</string>
+    <string name="qs_tile_state_active">Running</string>
+    <string name="qs_tile_state_off">Off</string>
+
+    <!-- Home Screen Widget -->
+    <string name="widget_desc">ZapFox quick actions and live PC Bridge/FTP status</string>
+    <string name="widget_status_ready">Ready</string>
+    <string name="widget_action_send">Send</string>
+    <string name="widget_action_receive">Receive</string>
+    <string name="widget_action_pc">PC</string>
+    <string name="widget_action_ftp">FTP</string>
+</resources>

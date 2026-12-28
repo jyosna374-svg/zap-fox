@@ -1,0 +1,12 @@
+<resources>
+    <color name="widget_bg">#111113</color>
+    <color name="widget_border">#27272A</color>
+    <color name="widget_text">#FAFAFA</color>
+    <color name="widget_muted">#A1A1AA</color>
+    <color name="widget_btn_bg">#18181B</color>
+    <color name="widget_btn_fg">#FAFAFA</color>
+    <color name="widget_accent">#F97316</color>
+    <color name="widget_accent_fg">#18181B</color>
+    <color name="widget_active_green">#34D399</color>
+    <color name="widget_idle_dot">#52525B</color>
+</resources>

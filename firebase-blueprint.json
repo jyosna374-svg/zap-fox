@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "CloudDrop": {
+      "title": "CloudDrop",
+      "description": "Metadata for an end-to-end encrypted Send-Anywhere 6-digit key Mobile Data transfer stored temporarily in Firestore.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the sender."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Friendly device name of the sender."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original filename or bundled ZIP archive name."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the payload."
+        },
+        "totalBytes": {
+          "type": "integer",
+          "description": "Total payload size in bytes (max 36700160)."
+        },
+        "totalChunks": {
+          "type": "integer",
+          "description": "Total number of encrypted chunks in the chunks subcollection."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["UPLOADING", "READY", "CLAIMED", "CANCELLED"],
+          "description": "Lifecycle status of the 6-digit cloud drop."
+        },
+        "cryptoSaltBase64": {
+          "type": "string",
+          "description": "Base64-encoded 16-byte random salt used for AES-256-GCM PBKDF2 key derivation."
+        },
+        "passphraseLocked": {
+          "type": "boolean",
+          "description": "Whether an additional user passphrase is required to derive the AES-256 key."
+        },
+        "bundledZip": {
+          "type": "boolean",
+          "description": "Whether multiple files were packed into a single ZIP bundle."
+        },
+        "partyMode": {
+          "type": "boolean",
+          "description": "When true, up to 10 recipients can claim this 6-digit drop before expiry."
+        },
+        "dataSaverApplied": {
+          "type": "boolean",
+          "description": "Whether smart photo Data Saver compression was applied."
+        },
+        "privacyScrubbed": {
+          "type": "boolean",
+          "description": "Whether Privacy Ghost Mode stripped EXIF/GPS metadata from images."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Number of original items inside the transfer."
+        },
+        "savedBytes": {
+          "type": "integer",
+          "description": "Total bytes saved via Data Saver compression."
+        },
+        "claimCount": {
+          "type": "integer",
+          "description": "Number of times this drop has been claimed."
+        },
+        "claimedByUid": {
+          "type": "string",
+          "description": "Optional UID of the most recent recipient who claimed the drop."
+        },
+        "expiresAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the 10-minute key expires."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "fileName",
+        "mimeType",
+        "totalBytes",
+        "totalChunks",
+        "status",
+        "cryptoSaltBase64",
+        "passphraseLocked",
+        "bundledZip",
+        "partyMode",
+        "dataSaverApplied",
+        "privacyScrubbed",
+        "itemCount",
+        "savedBytes",
+        "claimCount",
+        "expiresAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudDropChunk": {
+      "title": "CloudDropChunk",
+      "description": "Single AES-256-GCM encrypted payload slice belonging to a CloudDrop.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the sender."
+        },
+        "chunkIndex": {
+          "type": "integer",
+          "description": "Zero-based slice index."
+        },
+        "ivBase64": {
+          "type": "string",
+          "description": "Base64-encoded 12-byte GCM initialization vector."
+        },
+        "ciphertextBase64": {
+          "type": "string",
+          "description": "Base64-encoded AES-256-GCM ciphertext with authentication tag."
+        },
+        "plainLength": {
+          "type": "integer",
+          "description": "Plaintext byte length of this chunk."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "senderUid",
+        "chunkIndex",
+        "ivBase64",
+        "ciphertextBase64",
+        "plainLength",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/cloud_drops/{dropKey}": {
+      "schema": {
+        "$ref": "#/entities/CloudDrop"
+      },
+      "description": "6-digit key cloud drops for Mobile Data & cross-network transfers."
+    },
+    "/cloud_drops/{dropKey}/chunks/{chunkId}": {
+      "schema": {
+        "$ref": "#/entities/CloudDropChunk"
+      },
+      "description": "Encrypted parallel transfer slices for a 6-digit cloud drop."
+    }
+  }
+}

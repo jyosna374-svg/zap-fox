@@ -1,0 +1,8 @@
+{
+  "name": "ZapFox",
+  "description": "Fast, zero-login offline Wi-Fi, Wi-Fi Direct, Browser Drop QR, built-in FTP Server & Client, and secure auto-rotating PC Bridge file transfer app with two-way clipboard sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

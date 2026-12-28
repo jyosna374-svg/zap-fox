@@ -1,0 +1,150 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDropKey(dropKey) {
+      return dropKey is string && dropKey.size() == 6 && dropKey.matches('^[0-9]{6}$');
+    }
+
+    function isValidChunkId(chunkId) {
+      return chunkId is string && chunkId.size() <= 16 && chunkId.matches('^chunk_[0-9]{1,4}$');
+    }
+
+    function isValidCloudDrop(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 128 &&
+             data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 36700160 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 120 &&
+             data.status is string && data.status in ['UPLOADING', 'READY', 'CLAIMED', 'CANCELLED'] &&
+             data.cryptoSaltBase64 is string && data.cryptoSaltBase64.size() >= 16 && data.cryptoSaltBase64.size() <= 64 &&
+             data.passphraseLocked is bool &&
+             data.bundledZip is bool &&
+             data.partyMode is bool &&
+             data.dataSaverApplied is bool &&
+             data.privacyScrubbed is bool &&
+             data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 200 &&
+             data.savedBytes is int && data.savedBytes >= 0 && data.savedBytes <= 200000000 &&
+             data.claimCount is int && data.claimCount >= 0 && data.claimCount <= 20 &&
+             (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() >= 1 && data.claimedByUid.size() <= 128)) &&
+             data.expiresAtMillis is int && data.expiresAtMillis > 0 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCloudChunk(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 120 &&
+             data.ivBase64 is string && data.ivBase64.size() >= 12 && data.ivBase64.size() <= 48 &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() >= 1 && data.ciphertextBase64.size() <= 750000 &&
+             data.plainLength is int && data.plainLength >= 1 && data.plainLength <= 524288 &&
+             data.createdAt is timestamp;
+    }
+
+    match /cloud_drops/{dropKey} {
+      // Exact 6-digit key lookup by authenticated user; listing strictly isolated to sender's own drops
+      allow get: if isSignedIn() && isValidDropKey(dropKey);
+      allow list: if isSignedIn() && existing().senderUid == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidDropKey(dropKey) &&
+                       incoming().senderUid == request.auth.uid &&
+                       incoming().status == 'UPLOADING' &&
+                       incoming().claimCount == 0 &&
+                       !('claimedByUid' in incoming()) &&
+                       incoming().keys().hasAll([
+                         'senderUid', 'senderName', 'fileName', 'mimeType',
+                         'totalBytes', 'totalChunks', 'status', 'cryptoSaltBase64',
+                         'passphraseLocked', 'bundledZip', 'partyMode', 'dataSaverApplied',
+                         'privacyScrubbed', 'itemCount', 'savedBytes', 'claimCount',
+                         'expiresAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'senderUid', 'senderName', 'fileName', 'mimeType',
+                         'totalBytes', 'totalChunks', 'status', 'cryptoSaltBase64',
+                         'passphraseLocked', 'bundledZip', 'partyMode', 'dataSaverApplied',
+                         'privacyScrubbed', 'itemCount', 'savedBytes', 'claimCount',
+                         'expiresAtMillis', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCloudDrop(incoming()) &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidDropKey(dropKey) &&
+                       isValidCloudDrop(incoming()) &&
+                       incoming().senderUid == existing().senderUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt <= request.time &&
+                       existing().status != 'CANCELLED' &&
+                       (
+                         // Action 1 (Sender): Mark READY after upload or CANCELLED
+                         (
+                           existing().senderUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                           incoming().status in ['READY', 'CANCELLED']
+                         ) ||
+                         // Action 2 (Recipient): Claim a READY drop (single-use -> CLAIMED, or Party Mode up to 10 claims)
+                         (
+                           existing().status == 'READY' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimCount', 'updatedAt']) &&
+                           incoming().claimedByUid == request.auth.uid &&
+                           incoming().claimCount == existing().claimCount + 1 &&
+                           (
+                             (existing().partyMode == false && incoming().status == 'CLAIMED') ||
+                             (existing().partyMode == true && incoming().claimCount <= 10 && incoming().status == 'READY')
+                           )
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidDropKey(dropKey) &&
+                       existing().senderUid == request.auth.uid;
+
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidDropKey(dropKey) && isValidChunkId(chunkId);
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidDropKey(dropKey) &&
+                         isValidChunkId(chunkId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'senderUid', 'chunkIndex', 'ivBase64', 'ciphertextBase64', 'plainLength', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'senderUid', 'chunkIndex', 'ivBase64', 'ciphertextBase64', 'plainLength', 'createdAt'
+                         ]) &&
+                         isValidCloudChunk(incoming()) &&
+                         incoming().createdAt <= request.time &&
+                         exists(/databases/$(database)/documents/cloud_drops/$(dropKey)) &&
+                         get(/databases/$(database)/documents/cloud_drops/$(dropKey)).data.senderUid == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidDropKey(dropKey) &&
+                         isValidChunkId(chunkId) &&
+                         existing().senderUid == request.auth.uid;
+      }
+    }
+  }
+}

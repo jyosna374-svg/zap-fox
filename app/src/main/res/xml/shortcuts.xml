@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <shortcut
+        android:shortcutId="shortcut_quick_send"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quick_send_short"
+        android:shortcutLongLabel="@string/shortcut_quick_send_long">
+        <intent
+            android:action="com.example.ACTION_QUICK_SEND"
+            android:targetPackage="com.aistudio.beambridge.wcoldt"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="shortcut_pc_bridge"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_pc_bridge_short"
+        android:shortcutLongLabel="@string/shortcut_pc_bridge_long">
+        <intent
+            android:action="com.example.ACTION_OPEN_BRIDGE"
+            android:targetPackage="com.aistudio.beambridge.wcoldt"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <share-target android:targetClass="com.example.MainActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="com.example.category.DIRECT_SHARE_MOBILE" />
+        <category android:name="com.example.category.DIRECT_SHARE_PC" />
+    </share-target>
+
+</shortcuts>
